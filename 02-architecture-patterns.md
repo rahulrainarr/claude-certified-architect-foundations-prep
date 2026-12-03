@@ -1,12 +1,16 @@
-# Segment 1: Agentic Architecture and Orchestration (27%)
+# Architecture patterns
 
-[← Back to index](index.md)
+Agentic loops, multi-agent coordination, session state, and escalation.
+
+## Segment 1: Agentic Architecture and Orchestration (27%)
+
+[← Back to index](01-exam-domains.md)
 
 Exam weight: 27%, about 16 questions. This is the largest segment.
 
 ---
 
-## 1.1 The agentic loop
+### 1.1 The agentic loop
 
 The agentic loop is the control pattern that makes a stateless API behave as a multi-step system. Your code sends a message, inspects `stop_reason`, executes any requested tools, feeds the results back, and repeats until Claude signals completion.
 
@@ -23,7 +27,7 @@ The agentic loop is the control pattern that makes a stateless API behave as a m
 
 **The most common implementation bug.** Tool results must be appended to the conversation history. If they are not, the model never sees what the tool returned and has nothing new to act on on the next iteration.
 
-### `stop_reason` values
+#### `stop_reason` values
 
 | Value | Meaning | Your code must | Exam frequency |
 |---|---|---|---|
@@ -34,19 +38,19 @@ The agentic loop is the control pattern that makes a stateless API behave as a m
 
 The documentation also lists `pause_turn` (a server-tool loop reached its iteration limit; send the content back to continue), `refusal` (read `stop_details` and retry on a fallback model), and `model_context_window_exceeded` (treat the response as truncated). For the exam, focus on `tool_use` and `end_turn`. In production, treat any value other than `end_turn` as "not finished; investigate why."
 
-### Anti-patterns for loop control
+#### Anti-patterns for loop control
 
 - **Checking text presence to decide completion.** Claude can return text alongside `tool_use` blocks in the same response ("Let me look up your order" followed by a lookup call). Text presence does not mean the agent is finished. Use `stop_reason`.
 - **Iteration caps as the primary control.** A cap of 10 loops either cuts off work that needs 12 or wastes iterations on a task that finishes in 3. Caps are acceptable as a **safety net** (a maximum bound) but never as the primary stopping mechanism, and they are not a fix for premature termination.
 - **Forcing `tool_choice: "any"` to stop text returns.** This creates an infinite loop when the agent is genuinely finished.
 
-### Exam language
+#### Exam language
 
 - "The agent stops mid-task": the answer is to switch to a `stop_reason` check. Reject iteration caps and stronger prompts.
 - "How should this agent determine completion?": `stop_reason === "end_turn"`.
 - "Which safety mechanism is appropriate?": iteration caps as a fallback, not as the primary mechanism. The exam uses "primary" and "fallback" deliberately.
 
-### Guards and termination
+#### Guards and termination
 
 Every loop needs an exit condition and three guards for tasks that might run long.
 
@@ -62,7 +66,7 @@ Every loop needs an exit condition and three guards for tasks that might run lon
   - No infinite loops: every loop needs an exit.
   - Handle `max_tokens` gracefully: check whether the work is done; if not, escalate.
 
-### Exit conditions and the termination invariant
+#### Exit conditions and the termination invariant
 
 Every exit must end in one of two outcomes: a **validated resolution** or a **structured human escalation**. This applies to normal success, the iteration limit, time limits, token or cost exhaustion, tool failure, tool denial, low confidence, missing authorisation, user-requested escalation, interruption, and unrecoverable business errors.
 
@@ -93,7 +97,7 @@ The loop must not fall through and return an incomplete answer.
 
 **Pairing contract.** When the model returns `tool_use` blocks, the complete assistant turn containing them must be appended before the corresponding `tool_result` blocks.
 
-### Workflow versus agent
+#### Workflow versus agent
 
 Workflows and agents sit on a spectrum of model autonomy. Anthropic's guidance identifies five patterns:
 
@@ -118,15 +122,15 @@ Workflows and agents sit on a spectrum of model autonomy. Anthropic's guidance i
 
 ---
 
-## 1.2 Model-driven decision-making
+### 1.2 Model-driven decision-making
 
 In an agentic loop, Claude decides which tool to call from the current context. That is model-driven decision-making. Pre-configured decision trees or fixed tool sequences, where the developer hard-codes which tool runs when, are the alternative.
 
-The exam favours model-driven approaches, because they handle situations the developer never mapped out. There is one critical exception: **when business logic demands deterministic compliance** (financial operations, security checks, regulatory requirements), programmatic enforcement with hooks overrides model-driven flexibility. This principle runs across all five domains. See [Segment 3](03-claude-code-configuration.md) for hooks.
+The exam favours model-driven approaches, because they handle situations the developer never mapped out. There is one critical exception: **when business logic demands deterministic compliance** (financial operations, security checks, regulatory requirements), programmatic enforcement with hooks overrides model-driven flexibility. This principle runs across all five domains. See [Segment 3](04-agentic-systems.md) for hooks.
 
 ---
 
-## 1.3 Multi-agent architecture: hub and spoke
+### 1.3 Multi-agent architecture: hub and spoke
 
 A central **coordinator** receives a complex task, decomposes it into subtasks, and dispatches each to a specialised **subagent**. Each subagent has its own isolated context, scoped tools, and focused instructions. The coordinator collects results, handles errors, and synthesises the final output.
 
@@ -134,7 +138,7 @@ A central **coordinator** receives a complex task, decomposes it into subtasks, 
 
 **No shared memory between invocations.** If the coordinator calls a subagent twice, the second invocation knows nothing about the first. There is no shared store, session state, or persistent memory between subagent calls.
 
-### Subagent design principles
+#### Subagent design principles
 
 | Principle | Guidance | Why |
 |---|---|---|
@@ -143,11 +147,11 @@ A central **coordinator** receives a complex task, decomposes it into subtasks, 
 | Role focus | One clear role per subagent | A "search agent" with search tools, not a generalist with 15 capabilities |
 | Independent instances | A separate Claude instance per subagent | Prevents context leakage and enables parallel execution |
 
-### Structured error context from subagents
+#### Structured error context from subagents
 
-When a subagent fails, it returns a structured error with the failure type, the attempted query, any partial results, and a suggested next action. The coordinator can then retry, reassign, or report the gap transparently. Dropping a failed subagent's results and presenting the rest as complete is the most commonly tested anti-pattern in multi-agent questions. See [Segment 5](05-context-management-reliability.md) for the access-failure versus empty-result distinction.
+When a subagent fails, it returns a structured error with the failure type, the attempted query, any partial results, and a suggested next action. The coordinator can then retry, reassign, or report the gap transparently. Dropping a failed subagent's results and presenting the rest as complete is the most commonly tested anti-pattern in multi-agent questions. See [Segment 5](03-context-and-prompt-engineering.md) for the access-failure versus empty-result distinction.
 
-### Where incomplete output comes from
+#### Where incomplete output comes from
 
 If the output is incomplete in **scope** (not depth), the coordinator's decomposition is almost always the root cause. The fix is better decomposition that covers the full breadth of the topic. It is not better search queries, a more capable synthesis agent, or more subagents.
 
@@ -159,7 +163,7 @@ Common traps:
 
 When the exam describes incomplete output where every subagent succeeded, the root cause is the coordinator's decomposition.
 
-### Subagent lifecycle hooks (Agent SDK)
+#### Subagent lifecycle hooks (Agent SDK)
 
 - **SubagentStart:** fires when a subagent is spawned. Use it to log, validate, or rate-limit invocations.
 - **SubagentStop:** fires when a subagent completes. Use it to validate output schema, strip sensitive data, or log performance.
@@ -168,23 +172,23 @@ When the exam describes incomplete output where every subagent succeeded, the ro
 
 ---
 
-## 1.4 Session state and resumption
+### 1.4 Session state and resumption
 
 - **Session management:** when a question asks about maintaining context across interactions with the same task, the answer is session management (resume or continue), not re-sending the entire conversation history manually.
-- **Crash recovery:** write a manifest of completed work and the remaining plan, so work can resume after an interruption. See [Segment 5](05-context-management-reliability.md).
+- **Crash recovery:** write a manifest of completed work and the remaining plan, so work can resume after an interruption. See [Segment 5](03-context-and-prompt-engineering.md).
 
 ---
 
-## 1.5 Decomposition and dynamic subtasks
+### 1.5 Decomposition and dynamic subtasks
 
 - A fixed checklist written before any evidence is gathered, executed in full regardless of findings, is the weakest design.
 - Adaptive decomposition follows a loop: inspect the current state, identify the next smallest useful subtask, execute it, evaluate what changed, then add, remove, reorder, or refine the remaining subtasks.
 - Preserve completed evidence, newly discovered dependencies, blockers, authorisation state, assumptions, remaining questions, confidence, and escalation conditions when the plan changes.
-- Batching files into groups helps within each batch but misses cross-batch issues. You still need an integration pass. See [Segment 4](04-prompt-engineering-structured-output.md) for the multi-pass review pattern.
+- Batching files into groups helps within each batch but misses cross-batch issues. You still need an integration pass. See [Segment 4](03-context-and-prompt-engineering.md) for the multi-pass review pattern.
 
 ---
 
-## 1.6 Enforcement and hooks at the orchestration layer
+### 1.6 Enforcement and hooks at the orchestration layer
 
 Two enforcement styles are relevant to orchestration:
 
@@ -197,7 +201,7 @@ Two enforcement styles are relevant to orchestration:
 
 ---
 
-## 1.7 Escalation handoff contents
+### 1.7 Escalation handoff contents
 
 When escalating to a human, the handoff must be **self-contained**. The human does not have access to the conversation transcript. The exam tests these five fields:
 
@@ -207,11 +211,11 @@ When escalating to a human, the handoff must be **self-contained**. The human do
 4. **Refund amount:** the specific figure, not a vague reference.
 5. **Recommended action:** what the agent believes the human should do.
 
-See [Segment 5](05-context-management-reliability.md) for the escalation triggers.
+See [Segment 5](03-context-and-prompt-engineering.md) for the escalation triggers.
 
 ---
 
-## 1.8 Practice project: multi-agent research coordinator
+### 1.8 Practice project: multi-agent research coordinator
 
 **Problem.** Build a coordinator that researches a topic and produces a cited report, delegating to at least two specialised subagents (for example, one that searches the web and one that analyses documents).
 
@@ -234,14 +238,14 @@ See [Segment 5](05-context-management-reliability.md) for the escalation trigger
 
 ---
 
-## 1.9 Resources for this segment
+### 1.9 Resources for this segment
 
 - Anthropic: Building Effective AI Agents; Messages API reference; Tool use with Claude; Handling stop reasons; Agent SDK overview.
-- Course and video material is listed in the [index](index.md#resources).
+- Course and video material is listed in the [index](01-exam-domains.md#resources).
 
 ---
 
-## Verify before the exam
+### Verify before the exam
 
 - The live Messages API returns more `stop_reason` values than the two focused on for the exam. Confirm the current list against the official API reference.
 - Subagent lifecycle hook names and behaviour come from the Agent SDK. Confirm them in the current SDK documentation.
